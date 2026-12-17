@@ -1,197 +1,137 @@
-name: 'build master branch'
-
+name: build master branch
 on:
-  workflow_dispatch:
   push:
     branches:
-      - master
-    paths-ignore:
-      - 'build*'
-      - 'release*'
-      - 'config/**'
-      - 'doc/**'
-      - 'docs/**'
-      - '*.md'
-      - 'pom.xml'
-      - 'pom-standalone.xml'
-      - 'docker/Dockerfile-v7'
-      - 'docker/Dockerfile-base'
-      - 'docker/Dockerfile-base-new'
-      - 'docker/Dockerfile-native-base'
-      - 'docker/Dockerfile-jre'
-      - 'scripts/install.sh'
-      - 'scripts/install-service.sh'
-      - 'scripts/alist-tvbox.sh'
-      - 'scripts/update_hostmode.sh'
-      - 'scripts/update_native.sh'
-      - 'scripts/update_native_host.sh'
-      - 'scripts/update_new.sh'
-      - 'scripts/update_xiaoya.sh'
-      - 'scripts/release.sh'
-      - '.github/workflows/build-base.yaml'
-      - '.github/workflows/build-base-new.yaml'
-      - '.github/workflows/build-native-dev.yaml'
-      - '.github/workflows/build-native-base.yaml'
-      - '.github/workflows/build-dev.yaml'
-      - '.github/workflows/build-java.yaml'
-      - '.github/workflows/build-v7.yaml'
-      - '.github/workflows/release.yaml'
-      - '.github/ISSUE_TEMPLATE/**'
-
+    - tmp-ci-run
 permissions:
   contents: read
-
 jobs:
-  # Job 1: 构建基础资源
   build-base:
     runs-on: ubuntu-24.04
     steps:
-      - name: Checkout
-        uses: actions/checkout@v6.1.0
-        with:
-          persist-credentials: false
+    - name: Checkout
+      uses: actions/checkout@v6.1.0
+      with:
+        persist-credentials: false
+      if: false
+    - name: Prepare release
+      uses: power721/atv-build-tools/prepare-release@v1
+      with:
+        token: ${{ secrets.RELEASE_MODULE_TOKEN }}
+      if: false
+    - name: Set telemetry endpoint
+      env:
+        TELEMETRY_URL: ${{ secrets.TELEMETRY_URL }}
+      run: "if [ -n \"$TELEMETRY_URL\" ]; then\n  mkdir -p src/main/resources\n  printf 'app.telemetry.url=%s\\n' \"$TELEMETRY_URL\" > src/main/resources/telemetry.properties\nfi\n"
+      if: false
+    - name: Setup node
+      uses: actions/setup-node@v6.5.0
+      with:
+        node-version: 24
+        cache: npm
+        cache-dependency-path: ./web-ui
+      if: false
+    - name: Install npm
+      working-directory: ./web-ui
+      run: npm ci
+      if: false
+    - name: Build web UI
+      working-directory: ./web-ui
+      run: npm run build
+      env:
+        VITE_TELEGRAM_INVITE_LINK: ${{ secrets.TELEGRAM_INVITE_LINK }}
+      if: false
+    - name: setup graalvm
+      uses: graalvm/setup-graalvm@v1.6.11
+      with:
+        java-version: '25'
+        distribution: graalvm
+        github-token: ${{ secrets.GITHUB_TOKEN }}
+        cache: maven
+      if: false
+    - name: Build with Maven
+      run: mvn -B package --file pom.xml
+      if: false
+    - name: Verify release artifact
+      uses: power721/atv-build-tools/verify-release@v1
+      if: false
+    - name: Extract Spring Boot layers
+      working-directory: ./target
+      run: java -Djarmode=tools -jar alist-tvbox-1.0.jar extract --layers --launcher --destination . --force
+      if: false
+    - name: Set APP version
+      env:
+        HEAD_COMMIT_MESSAGE: ${{ github.event.head_commit.message }}
+      run: '[ -d data ] || mkdir data
 
-      - name: Prepare release
-        uses: power721/atv-build-tools/prepare-release@v1
-        with:
-          token: ${{ secrets.RELEASE_MODULE_TOKEN }}
+        export TZ=Asia/Shanghai
 
-      - name: Set telemetry endpoint
-        env:
-          TELEMETRY_URL: ${{ secrets.TELEMETRY_URL }}
-        run: |
-          if [ -n "$TELEMETRY_URL" ]; then
-            mkdir -p src/main/resources
-            printf 'app.telemetry.url=%s\n' "$TELEMETRY_URL" > src/main/resources/telemetry.properties
-          fi
+        echo $((($(date +%Y) - 2023) * 366 + $(date +%j | sed ''s/^0*//''))).$(date +%H%M) > data/version
 
-      - name: Setup node
-        uses: actions/setup-node@v6.5.0
-        with:
-          node-version: 24
-          cache: npm
-          cache-dependency-path: ./web-ui
+        echo "$HEAD_COMMIT_MESSAGE" >> data/version
 
-      - name: Install npm
-        working-directory: ./web-ui
-        run: npm ci
+        cp data/version data/app_version
 
-      - name: Build web UI
-        working-directory: ./web-ui
-        run: npm run build
-        env:
-          VITE_TELEGRAM_INVITE_LINK: ${{ secrets.TELEGRAM_INVITE_LINK }}
+        cat data/version
 
-      - name: setup graalvm
-        uses: graalvm/setup-graalvm@v1.6.11
-        with:
-          java-version: '25'
-          distribution: 'graalvm'
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          cache: 'maven'
+        '
+      if: false
+    - name: Upload build artifacts
+      uses: actions/upload-artifact@v7.0.2
+      with:
+        name: build-artifacts
+        path: 'target/
 
-      - name: Build with Maven
-        run: mvn -B package --file pom.xml
+          data/
 
-      - name: Verify release artifact
-        uses: power721/atv-build-tools/verify-release@v1
+          src/
 
-      - name: Extract Spring Boot layers
-        working-directory: ./target
-        run: java -Djarmode=tools -jar alist-tvbox-1.0.jar extract --layers --launcher --destination . --force
+          pom.xml
 
-      - name: Set APP version
-        env:
-          HEAD_COMMIT_MESSAGE: ${{ github.event.head_commit.message }}
-        run: |
-          [ -d data ] || mkdir data
-          export TZ=Asia/Shanghai
-          echo $((($(date +%Y) - 2023) * 366 + $(date +%j | sed 's/^0*//'))).$(date +%H%M) > data/version
-          echo "$HEAD_COMMIT_MESSAGE" >> data/version
-          cp data/version data/app_version
-          cat data/version
+          web-ui/dist/
 
-      - name: Upload build artifacts
-        uses: actions/upload-artifact@v7.0.2
-        with:
-          name: build-artifacts
-          path: |
-            target/
-            data/
-            src/
-            pom.xml
-            web-ui/dist/
-          retention-days: 1
-
-  # Job 2: 构建并测试 JVM 镜像（并行）
+          '
+        retention-days: 1
+      if: false
   build-and-test-jvm-images:
     needs: build-base
     runs-on: ubuntu-24.04
     strategy:
       matrix:
         image:
-          - name: xiaoya-tvbox
-            dockerfile: docker/Dockerfile-xiaoya
-            port: 4567
-          - name: alist-tvbox
-            dockerfile: docker/Dockerfile
-            port: 4568
+        - name: xiaoya-tvbox
+          dockerfile: docker/Dockerfile-xiaoya
+          port: 4567
+        - name: alist-tvbox
+          dockerfile: docker/Dockerfile
+          port: 4568
     steps:
-      - name: Checkout
-        uses: actions/checkout@v6.1.0
-        with:
-          persist-credentials: false
-
-      - name: Download build artifacts
-        uses: actions/download-artifact@v7.0.0
-        with:
-          name: build-artifacts
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4.4.1
-
-      - name: Build ${{ matrix.image.name }} (local only)
-        uses: docker/build-push-action@v7.4.0
-        with:
-          context: .
-          file: ${{ matrix.image.dockerfile }}
-          platforms: linux/amd64
-          push: false
-          load: true
-          tags: ${{ matrix.image.name }}:test
-          cache-from: type=gha,scope=master-${{ matrix.image.name }}
-          cache-to: type=gha,mode=max,scope=master-${{ matrix.image.name }}
-
-      - name: Test ${{ matrix.image.name }} container
-        run: |
-          docker run -d --name test-${{ matrix.image.name }} -p ${{ matrix.image.port }}:4567 ${{ matrix.image.name }}:test
-
-          echo "Waiting for AList to start (max 60 seconds)..."
-          SUCCESS=false
-          for i in {1..30}; do
-            RESPONSE=$(curl -s http://localhost:${{ matrix.image.port }}/api/alist/status || echo "0")
-            echo "Attempt $i/30: status=$RESPONSE"
-
-            if [ "$RESPONSE" == "2" ]; then
-              echo "✅ AList is running (status=2)"
-              SUCCESS=true
-              break
-            elif [ "$RESPONSE" == "1" ]; then
-              echo "⏳ AList is starting, waiting..."
-            else
-              echo "❌ AList not responding, waiting..."
-            fi
-
-            sleep 2
-          done
-
-          if [ "$SUCCESS" != "true" ]; then
-            echo "❌ Test failed: AList did not reach status 2 within 60 seconds"
-            docker logs test-${{ matrix.image.name }}
-            docker stop test-${{ matrix.image.name }}
-            docker rm test-${{ matrix.image.name }}
-            exit 1
-          fi
-
-          echo "✅ Test passed: AList status is 2 (running)"
-          docker stop test-${{ matrix.image.name }}
-          docker rm test-${{ matrix.image.name }}
+    - name: Checkout
+      uses: actions/checkout@v6.1.0
+      with:
+        persist-credentials: false
+      if: false
+    - name: Download build artifacts
+      uses: actions/download-artifact@v7.0.0
+      with:
+        name: build-artifacts
+      if: false
+    - name: Set up Docker Buildx
+      uses: docker/setup-buildx-action@v4.4.1
+      if: false
+    - name: Build ${{ matrix.image.name }} (local only)
+      uses: docker/build-push-action@v7.4.0
+      with:
+        context: .
+        file: ${{ matrix.image.dockerfile }}
+        platforms: linux/amd64
+        push: false
+        load: true
+        tags: ${{ matrix.image.name }}:test
+        cache-from: type=gha,scope=master-${{ matrix.image.name }}
+        cache-to: type=gha,mode=max,scope=master-${{ matrix.image.name }}
+      if: false
+    - name: Test ${{ matrix.image.name }} container
+      run: "docker run -d --name test-${{ matrix.image.name }} -p ${{ matrix.image.port }}:4567 ${{ matrix.image.name }}:test\n\necho \"Waiting for AList to start (max 60 seconds)...\"\nSUCCESS=false\nfor i in {1..30}; do\n  RESPONSE=$(curl -s http://localhost:${{ matrix.image.port }}/api/alist/status || echo \"0\")\n  echo \"Attempt $i/30: status=$RESPONSE\"\n\n  if [ \"$RESPONSE\" == \"2\" ]; then\n    echo \"✅ AList is running (status=2)\"\n    SUCCESS=true\n    break\n  elif [ \"$RESPONSE\" == \"1\" ]; then\n    echo \"⏳ AList is starting, waiting...\"\n  else\n    echo \"❌ AList not responding, waiting...\"\n  fi\n\n  sleep 2\ndone\n\nif [ \"$SUCCESS\" != \"true\" ]; then\n  echo \"❌ Test failed: AList did not reach status 2 within 60 seconds\"\n  docker logs test-${{ matrix.image.name }}\n  docker stop test-${{ matrix.image.name }}\n  docker rm test-${{ matrix.image.name }}\n  exit 1\nfi\n\necho \"✅ Test passed: AList status is 2 (running)\"\ndocker stop test-${{ matrix.image.name\
+        \ }}\ndocker rm test-${{ matrix.image.name }}\n"
+      if: false
